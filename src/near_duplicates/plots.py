@@ -197,14 +197,40 @@ def plot_operating_points(points: dict[str, pd.DataFrame], path: Path) -> None:
         plt.close(fig)
 
 
+def plot_scaling(costs: pd.DataFrame, sift_ms: float, path: Path) -> None:
+    """Search time per query against index size, exhaustive and through LSH, beside the cost of extracting the query's SIFT
+    features, which every visual-word query pays whatever the index size."""
+    with plt.rc_context(REPORT_STYLE):
+        fig, ax = plt.subplots(figsize=(COLUMN_WIDTH, 2.2), layout="constrained")
+        for system in ("visual-words", "visual-words+ransac"):
+            for mode in ("exhaustive", "lsh"):
+                color, line = STYLES[system, mode]
+                part = costs[(costs.system == system) & (costs["mode"] == mode)].sort_values("index_size")
+                ax.plot(part.index_size / 1000, part.ms_per_query, color=color, linestyle=line, marker=MARKERS[system])
+        ax.axhline(sift_ms, color="0.45", linewidth=0.8, linestyle=":")
+        ax.annotate(f"SIFT extraction, {sift_ms:.0f} ms", (0, sift_ms), xycoords=("axes fraction", "data"), xytext=(3, 2),
+                    textcoords="offset points", color="0.35", fontsize=6.5)
+        ax.set(xlabel="indexed images (thousands)", ylabel="search time per query (ms)", xlim=(0, None), ylim=(0, None))
+        handles = [Line2D([], [], color=STYLES[system, "lsh"][0], marker=MARKERS[system], label=LABELS[system])
+                   for system in ("visual-words", "visual-words+ransac")]
+        handles += [Line2D([], [], color="0.3", linestyle=line, label=label) for line, label in (("-", "LSH"), ("--", "exhaustive"))]
+        fig.legend(handles=handles, loc="outside upper center", ncol=2, frameon=False, handlelength=2.4, columnspacing=1.4)
+        fig.savefig(path)
+        plt.close(fig)
+
+
 def main() -> None:
-    """Redraw the report's three figures from the CSVs of one finished run, without searching again."""
+    """Redraw the report's figures from the CSVs of one finished run, without searching again."""
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("tag", help="run tag, e.g. disc21_n50000_k8192_p256_mb113r2_bb17r16_t10_s0_test")
     parser.add_argument("out", type=Path, help="directory for the PDF figures")
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument("--system-b", default="visual-words+ransac")
+    parser.add_argument("--scaling", type=Path, nargs="*", default=[], help="validation cost CSVs, one per index size, for the scaling figure")
+    parser.add_argument("--sift-ms", type=float, help="measured SIFT extraction time per query, drawn in the scaling figure")
     args = parser.parse_args()
+    if args.scaling and args.sift_ms is None:
+        parser.error("--scaling needs --sift-ms")
     bit_bands, bit_rows = map(int, re.search(r"_bb(\d+)r(\d+)", args.tag).groups())
     minhash_bands, minhash_rows = map(int, re.search(r"_mb(\d+)r(\d+)", args.tag).groups())
     args.out.mkdir(parents=True, exist_ok=True)
@@ -214,6 +240,8 @@ def main() -> None:
     plot_operating_points({mode: points[points["mode"] == mode] for mode in dict.fromkeys(points["mode"])}, args.out / "operating_points.pdf")
     queries = pd.read_csv(args.results / f"queries_{args.tag}.csv", usecols=["system", "mode", "true_id", "true_is_candidate", "true_similarity"])
     plot_s_curves(queries.fillna({"true_id": ""}), bit_bands, bit_rows, minhash_bands, minhash_rows, args.out / "scurve.pdf")
+    if args.scaling:
+        plot_scaling(pd.concat([pd.read_csv(path) for path in args.scaling]), args.sift_ms, args.out / "scaling.pdf")
 
 
 if __name__ == "__main__":
